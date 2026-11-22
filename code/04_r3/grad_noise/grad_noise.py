@@ -1,17 +1,3 @@
-"""意见2：深度-梯度噪声假设的实证验证。
-
-验证 DALS 深度滤波所依赖的前提——「越底层梯度噪声越大、越需要强 EMA 滤波
-(alpha = 0.7 - 0.4*d_l)」是否在实测中成立。
-
-方法：在 CIFAR-100 上用**普通 SGD-momentum（无任何梯度滤波）**训练 ConvNet100，
-每步采样原始梯度，按层（深度）聚合三个指标：
-  1. 梯度范数方差（跨 mini-batch 的波动）
-  2. 梯度信噪比 SNR = mean(||g||) / std(||g||)
-  3. 相邻 mini-batch 梯度余弦相似度 cos(g_t, g_{t+1})
-然后画「指标 vs 层深度」三条曲线，对照线性深度缩放假设。
-
-注：用 SGD 而非 DALS 采样，是为了测「模型本身的原始梯度噪声」，避免循环论证。
-"""
 import os
 import sys
 import json
@@ -49,7 +35,6 @@ def layer_key_of(name):
 
 
 def build_layers(model):
-    """按命名顺序把参数归到层，得到 layer_key -> depth_index 与 param 列表。"""
     ordered = []  # [(layer_key, [param_names])]
     for name, p in model.named_parameters():
         if not p.requires_grad:
@@ -69,7 +54,6 @@ def build_layers(model):
 
 
 def collect_step(model, layers):
-    """在 loss.backward() 之后、optimizer.step() 之前调用，逐层累计梯度统计。"""
     for L in layers:
         norm_sq = 0.0
         dot_prev = 0.0
@@ -123,13 +107,12 @@ def main():
             opt.zero_grad()
             loss = criterion(model(x), y)
             loss.backward()
-            collect_step(model, layers)   # 采原始梯度（step 前）
+            collect_step(model, layers)
             opt.step()
             running = 0.9 * running + 0.1 * loss.item()
             pbar.set_postfix(loss=f'{running:.4f}')
         print(f'  epoch {ep}/{EPOCHS} 完成 (loss≈{running:.4f})', flush=True)
 
-    # 汇总每层指标
     out = {'dataset': DATASET, 'optimizer': 'SGD-momentum', 'epochs': EPOCHS,
            'seed': SEED, 'layers': []}
     for L in layers:
@@ -151,7 +134,6 @@ def main():
     json.dump(out, open(out_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
     print(f'\n结果已写入 {out_path}')
 
-    # 画图
     plot(out, os.path.join(OUT_DIR, 'grad_noise.png'))
 
 
@@ -163,7 +145,6 @@ def plot(out, path):
     depth = [l['depth_ratio'] for l in ls]
     keys = [l['key'] for l in ls]
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
-    # 1) 梯度范数方差
     axes[0].bar(range(len(ls)), [l['variance'] for l in ls], color='tab:blue')
     axes[0].set_xticks(range(len(ls))); axes[0].set_xticklabels(keys, rotation=45, ha='right')
     axes[0].set_title('Gradient variance vs depth')

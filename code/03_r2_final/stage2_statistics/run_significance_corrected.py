@@ -1,18 +1,3 @@
-"""阶段二：P 值统计显著性校验（含多重比较校正）。
-
-严格参照 benchmark 的 run_significance.py（配对 t 检验 + bootstrap 95% CI +
-Hedges' g），并补上审稿人要求的：
-  1. 多重比较校正：Bonferroni 与 FDR (Benjamini-Hochberg)；
-  2. 死值（零方差）处理：std=0 的组合标记为「检验不适用」，不纳入校正集合；
-  3. 逐条记录检验方法、原始 p、校正后 p、显著性水平 (α=0.05)、是否显著。
-
-数据源默认：<repo>/final data.jsonl（最终 5-seed per-seed 准确率）。
-
-输出：
-  - results/stage2_significance.json
-  - results/stage2_significance_report.md
-  - logs/...（过程记录 + 断点恢复）
-"""
 import os
 import sys
 import json
@@ -44,9 +29,6 @@ def load_rows(input_path):
 
 
 def paired_test(b_accs, v_accs):
-    """配对 t 检验 + bootstrap CI + Hedges' g。
-    返回 dict；若任一方零方差（死值），返回 zero_variance 标记。
-    """
     b = np.array(b_accs, dtype=float)
     v = np.array(v_accs, dtype=float)
     n = len(b)
@@ -60,7 +42,6 @@ def paired_test(b_accs, v_accs):
     if HAS_SCIPY:
         t, p = stats.ttest_rel(v, b)
     else:
-        # 退化实现：配对 t 检验
         se = np.std(d, ddof=1) / math.sqrt(n)
         t = np.mean(d) / se if se > 0 else 0.0
         df = n - 1
@@ -78,24 +59,17 @@ def paired_test(b_accs, v_accs):
 
 
 def _t_cdf(x, df):
-    """粗略的 t 分布 CDF（无 scipy 时用正态近似）。"""
-    # 用正态近似（df 大时足够）
     from math import erf, sqrt
     return 0.5 * (1 + erf(x / sqrt(2)))
 
 
 def benjamini_hochberg(pvals):
-    """FDR (Benjamini-Hochberg) 校正。
-
-    pvals: list[(idx, p)]，返回 dict {idx: adjusted_p}。
-    标准 BH：p 升序后，q(i) = min(p(i)*m/i, q(i+1))，从大到小反向遍历。
-    """
     m = len(pvals)
     if m == 0:
         return {}
-    order = sorted(pvals, key=lambda x: x[1])  # 按 p 升序
+    order = sorted(pvals, key=lambda x: x[1])
     adj = {}
-    for i in range(m - 1, -1, -1):  # 从最大 p 到最小 p
+    for i in range(m - 1, -1, -1):
         idx, p = order[i]
         q = p * m / (i + 1)
         if i < m - 1:
@@ -118,7 +92,6 @@ def main():
     datasets = sorted(set(r['dataset'] for r in rows))
     baselines = [s for s in sorted(set(r['strategy'] for r in rows)) if s not in DALS_VARIANTS]
 
-    # 收集所有对比的 p 值（用于多重比较校正）
     comparisons = []  # list[dict]
     for ds in datasets:
         for vname in DALS_VARIANTS:
@@ -132,14 +105,12 @@ def main():
                 comparisons.append({'dataset': ds, 'variant': vname, 'baseline': bname,
                                     'b_accs': b['per_seed_acc'], 'v_accs': v['per_seed_acc']})
 
-    # 先计算所有原始 p 值
     results = []
     for c in comparisons:
         stat = paired_test(c['b_accs'], c['v_accs'])
         results.append({'dataset': c['dataset'], 'variant': c['variant'],
                         'baseline': c['baseline'], **stat})
 
-    # 多重比较校正：仅对非 zero_variance 的 p 值集合做
     valid_idx = [i for i, r in enumerate(results) if not r['zero_variance']]
     pvals = [(i, results[i]['p_value']) for i in valid_idx]
     m_total = len(valid_idx)
@@ -160,7 +131,6 @@ def main():
             r['sig_raw'] = r['sig_bonferroni'] = r['sig_fdr'] = None
             r['note'] = 'zero-variance (dead value): t-test not applicable'
 
-    # 记录日志（每数据集一个步骤，保证断点恢复粒度）
     summary = {'total_comparisons': len(results),
                'valid_tests': m_total,
                'zero_variance_skipped': len(results) - m_total,
@@ -171,7 +141,6 @@ def main():
     with open(out_path, 'w', encoding='utf-8') as f:
         json.dump({'summary': summary, 'results': results}, f, ensure_ascii=False, indent=2)
 
-    # markdown 报告
     md = ['# 阶段二：P 值统计校验报告', '',
           f'- 数据源：`{args.input}`',
           f'- 对比总数：{len(results)}；有效检验（非死值）：{m_total}；因死值跳过：{len(results) - m_total}',
@@ -192,7 +161,6 @@ def main():
     with open(md_path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(md))
 
-    # 汇总统计
     n_sig_raw = sum(1 for r in results if r.get('sig_raw'))
     n_sig_bonf = sum(1 for r in results if r.get('sig_bonferroni'))
     n_sig_fdr = sum(1 for r in results if r.get('sig_fdr'))

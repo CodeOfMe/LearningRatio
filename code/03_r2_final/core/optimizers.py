@@ -572,9 +572,6 @@ class DALSFast(DALS):
                  trust_coef=0.02, grokfast_alpha=0.6, warmup_frac=0.02,
                  T_max=10000, phase1_thresh=0.01, phase2_thresh=0.002, variant='full',
                  fast_phase0_bypass=True):
-        # 修复（bug）：fast_phase0_bypass 在 fine-tuning（小 lr）场景会导致 phase 0 完全
-        # 无 EMA 平滑，梯度波动 + trust ratio 失稳，模型坍缩到多数类（mrpc/DALS-Fast 死值）。
-        # 改为可配置，由 runner 在 fine-tuning 时关闭。
         super().__init__(params, lr=lr, momentum=momentum, weight_decay=weight_decay,
                          trust_coef=trust_coef, grokfast_alpha=grokfast_alpha,
                          warmup_frac=warmup_frac, T_max=T_max,
@@ -594,13 +591,9 @@ class DALSAcc(DALS):
                          variant=variant, fast_phase0_bypass=False)
         self.T_0 = T_0; self.T_mult = T_mult
         self._cycle_step = 0; self._cycle_T = T_0; self._cycle_count = 0
-        # 修复（bug）：SGDR 重启无 warmup，重启瞬间 lr 从 ~0 跳回 base，
-        # 偶发导致微调坍缩（sst2_b/DALS_Acc seed9999=50.92）。这里给每个 cycle
-        # 开头加 warmup 步数，让 lr 从 0 线性爬升到 base。
         self._warmup_steps = max(1, int(0.1 * self._cycle_T))
 
     def _lr_at(self, step):
-        # SGDR-style restarts for DALS-Acc（修复版：每 cycle 前 warmup_steps 线性 warmup）
         if not self.use_cosine:
             return self.defaults['lr']
         base = self.defaults['lr']
@@ -656,12 +649,6 @@ class STLRScheduler:
 # Discriminative param-group builders
 # ----------------------------------------------------------------------------
 def _transformer_layer_index(name):
-    """从参数名提取层深度索引（保留用于诊断/可选逐层分组）。
-
-    注：判别式衰减在 MRPC/TREC-6 上的坍缩是论文论证的「现象」而非数据 bug
-    （见 main.tex 分析节），因此默认 build_discriminative_param_groups 保持
-    与原 benchmark 一致的 children 分组，仅保留本函数供诊断使用。
-    """
     import re
     n = name.lower()
     m = re.search(r'\.layer\.(\d+)\.', n)

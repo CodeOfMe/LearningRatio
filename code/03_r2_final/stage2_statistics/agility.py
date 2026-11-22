@@ -1,16 +1,3 @@
-"""意见 2 补充：敏捷性（agility）——达到可接受精度所需的时间/步数。
-
-验证：DALS 家族能否比 RAdam 等 baseline 用更少的 epoch / 时间达到一个可接受的精度。
-指标：
-  - 每 epoch 的 val acc 轨迹（train_with_trace 记录）；
-  - 首次达到阈值（如 MRPC 80%）所需的 epoch 数；
-  - 达到阈值所需的 wall-clock 时间（敏捷性 = 时间维度）。
-
-DALS-Fast 的设计目标即「快速早期收敛」，预期它在 epoch 维度最早达到阈值。
-
-用法：
-  python stage2_statistics/agility.py --device cuda --datasets mrpc --threshold 80
-"""
 import os
 import sys
 import json
@@ -40,7 +27,6 @@ KEY_METHODS = ['DALS', 'DALS_Fast', 'DALS_Acc', 'RAdam', 'Lookahead', 'Adam', 'D
 
 
 def run_trajectory(ds, strategy, seed, device):
-    """跑单个 (dataset, strategy, seed)，返回 per-epoch val_acc + 每 epoch 时间。"""
     cfg = next(c for c in CONFIGS if c['ds'] == ds)
     data.set_seed(seed)
     (tr, va, te), nl = build_loaders(cfg, seed)
@@ -114,7 +100,6 @@ def main():
 
     def run_task(task):
         trace = run_trajectory(task['dataset'], task['strategy'], task['seed'], device)
-        # 计算达到阈值所需的 epoch 和时间
         reach_ep = None
         reach_time = None
         for t in trace:
@@ -127,7 +112,6 @@ def main():
     print(f'敏捷性测量：{args.methods} × {args.datasets}，阈值 {args.threshold}%')
     summary = runner.run_tasks(tasks, run_task)
 
-    # 汇总
     results_dir = logger.results_dir
     rows = []
     for t in tasks:
@@ -146,7 +130,6 @@ def main():
     with open(os.path.join(AUDIT, 'results', 'agility.json'), 'w', encoding='utf-8') as f:
         json.dump(rows, f, ensure_ascii=False, indent=2)
 
-    # 报告
     print(f'\n达到 {args.threshold}% 所需的 epoch / 时间：')
     for r in sorted(rows, key=lambda x: (x['reach_epoch'] is None, x['reach_epoch'] or 999)):
         tag = f"{r['reach_epoch']} ep / {r['reach_time_s']:.0f}s" if r['reach_epoch'] else "未达到"

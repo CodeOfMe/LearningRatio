@@ -1,21 +1,3 @@
-"""阶段一 / 步骤 3：根因分析与修复决策。
-
-对 dead_value_manifest.json 里的每一项，给出：
-  - category：死值类别（论据型坍缩 / 论文方法 bug / 优化器 bug / 单种子坍缩）
-  - root_cause：根因解释
-  - decision：处理决策（keep_and_annotate=保留+如实标注 / fix=修复）
-  - fix_status：修复状态（fixed / not_needed / pending）
-
-【关键决策（经确认）】
-  判别式家族（Discriminative / STLR_Disc / SAM_Disc）在 MRPC/TREC-6 的坍缩是
-  论文论证的「现象」——判别式衰减把底层 lr 压到 ≈0，模型坍缩到多数类。
-  论文正文正是用这一坍缩论证「DALS 避免了这种退化」，因此【保留坍缩 + 如实标注
-  std=0】，而非修复。这是数据诚实性的正确做法，也不削弱论据。
-
-输出：
-  - results/stage1_root_cause.json
-  - results/stage1_root_cause_report.md
-"""
 import os
 import sys
 import json
@@ -25,7 +7,6 @@ AUDIT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(AUDIT, 'lib'))
 from logger import ExperimentLogger  # noqa: E402
 
-# 判别式家族：其坍缩是论文论据
 DISCRIMINATIVE_FAMILY = {'Discriminative', 'STLR_Disc', 'SAM_Disc'}
 
 
@@ -86,7 +67,6 @@ def classify(it):
                 'fix_note': '论文论据：正文已述「接近随机水平」，是判别式敏感性的证据。',
             }
         if strat == 'AdaBound':
-            # 与 dead_value 重复（sst2_b/AdaBound 既是死值又严重退化），返回 None 交由 main 去重
             return None
     return {'category': 'unknown', 'root_cause': '', 'decision': 'pending', 'fix_status': 'pending',
             'fix_note': ''}
@@ -101,7 +81,7 @@ def main():
     for it in manifest:
         c = classify(it)
         if c is None:
-            continue  # 去重：dead_value 已覆盖的 severe_degradation
+            continue
         rows.append({'dataset': it['dataset'], 'strategy': it['strategy'],
                      'type': it['type'], 'detail': it['detail'], **c})
         logger.log(f"rootcause|{it['dataset']}|{it['strategy']}",
@@ -111,7 +91,6 @@ def main():
     with open(os.path.join(AUDIT, 'results', 'stage1_root_cause.json'), 'w', encoding='utf-8') as f:
         json.dump(rows, f, ensure_ascii=False, indent=2)
 
-    # markdown 报告
     md = ['# 阶段一：根因分析与修复决策', '',
           '## 决策总览', '',
           '| 数据集 | 策略 | 类别 | 决策 | 修复状态 |',

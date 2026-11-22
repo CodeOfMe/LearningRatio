@@ -124,9 +124,6 @@ def build_opt(name, model, lr_sgd, lr_adam, T, ep=None):
     if name == 'Adam':             return torch.optim.Adam(model.parameters(),lr=lr_adam),s,p
     if name == 'AdamW':            return torch.optim.AdamW(model.parameters(),lr=lr_adam,weight_decay=1e-2),s,p
     if name == 'AdaBound':
-        # 修复（bug）：原 final_lr=0.1 硬编码，与 fine-tuning 的 lr=5e-5 相差 2000 倍，
-        # 训练后期 SGD 界被 clamp 到 ~0.1，BERT-base 微调直接发散坍缩（sst2_b 死值 50.9）。
-        # 改为 final_lr = lr_sgd（与 SGD 学习率同量级），与 AdaBound 原论文语义一致。
         return opt.AdaBound(model.parameters(),lr=lr_adam,final_lr=lr_sgd,weight_decay=0),s,p
     if name == 'LARS':             return opt.LARS(model.parameters(),lr=lr_sgd,momentum=0.9,weight_decay=5e-4),s,p
     if name == 'Discriminative':
@@ -157,12 +154,8 @@ def build_opt(name, model, lr_sgd, lr_adam, T, ep=None):
     if name == 'DALS':
         o=opt.DALS(model,lr=dlr,momentum=0.9,weight_decay=1e-4,T_max=T); return o,s,o.update_phase
     if name == 'DALS_Fast':
-        # 修复（bug，round 2）：mrpc 默认 lr=5e-4 对 DALS-Fast 偏小，fair_tuning 显示
-        # lr×4 才起飞（83.38）。同时 momentum 0.85 + warmup 0.02 组合偏激进，
-        # 改用 momentum 0.9 + warmup 0.05（与 base DALS 对齐）。fine-tuning 时
-        # fast_phase0_bypass 关闭，避免 phase 0 无 EMA 平滑导致坍缩。
         bypass = lr_sgd > 5e-4
-        fast_lr = dlr * 4 if lr_sgd <= 5e-4 else dlr   # fine-tuning 提 4×
+        fast_lr = dlr * 4 if lr_sgd <= 5e-4 else dlr
         o = opt.DALSFast(model, lr=fast_lr, momentum=0.9, weight_decay=1e-4,
                          T_max=T, warmup_frac=0.05,
                          fast_phase0_bypass=bypass); return o, s, o.update_phase

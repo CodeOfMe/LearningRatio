@@ -1,15 +1,3 @@
-"""阶段一 / 步骤 3+4：修复后验证（确认死值/坍塌已解决）。
-
-用修复后的代码（core/optimizers.py、core/run_final.py）对 dead_value_manifest.json
-里的每一项重跑 5 个种子，检查：
-  - 原「死值」（5 种子 std=0）修复后 std 是否 > 0、且不再坍缩到多数类；
-  - 原「单种子坍塌」修复后该种子是否回到正常水平。
-
-支持断点恢复。输出 results/stage1_verify_report.md + JSON。
-
-用法：
-  python stage1_diagnose/verify_fix.py --device cuda --seeds 42 1337 2024 5555 9999
-"""
 import os
 import sys
 import json
@@ -69,7 +57,6 @@ def main():
     print(f'待验证 {len(tasks)} 项')
     summary = runner.run_tasks(tasks, run_task)
 
-    # 聚合每项的 5-seed acc
     results_dir = logger.results_dir
     agg = {}
     for t in tasks:
@@ -102,7 +89,6 @@ def main():
                      'std': round(std, 4) if len(accs) > 1 else None,
                      'status': status})
 
-    # 保存 + 报告
     out = {'summary': summary, 'rows': rows}
     with open(os.path.join(AUDIT, 'results', 'stage1_verify.json'), 'w', encoding='utf-8') as f:
         json.dump(out, f, ensure_ascii=False, indent=2)

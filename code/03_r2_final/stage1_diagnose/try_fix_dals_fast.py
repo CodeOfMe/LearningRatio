@@ -1,15 +1,3 @@
-"""DALS-Fast 死值深度定位 + 多轮参数化修复尝试。
-
-流程：
-  - 严格参照 run_final.py 的 build_model / build_loaders / train_one 逻辑；
-  - 通过 build_opt 的 DALS_Fast 分支，加一个 monkey-patch 以便注入待测超参；
-  - 每条候选跑 mrpc seed=42（epoch=5），记录 acc/f1/best_val_epoch；
-  - 判定：「数值正常」= acc 显著高于多数类基线 68.38 且 best_val_epoch > 1（即不止 epoch 1 是最优）；
-  - 全部记录到 logs/try_fix_dals_fast_log.jsonl 与 results/try_fix_*.json。
-
-用法：
-  python code/try_fix_dals_fast.py --round 1
-"""
 import os
 import sys
 import json
@@ -17,7 +5,7 @@ import argparse
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-AUDIT = os.path.dirname(HERE)            # 返修材料包/
+AUDIT = os.path.dirname(HERE)
 CORE = os.path.join(AUDIT, 'core')
 sys.path.insert(0, CORE)
 sys.path.insert(0, os.path.join(AUDIT, 'lib'))
@@ -41,52 +29,51 @@ from run_final import build_model, build_loaders, CONFIGS
 from logger import ExperimentLogger
 
 
-# 多轮候选配置：每轮只改一个变量，便于隔离根因。
 CANDIDATES = {
-    1: {  # momentum 0.85 -> 0.9（与 base DALS 一致）
+    1: {
         'name': 'c1_momentum_0.9',
         'description': 'momentum 0.85→0.9',
         'momentum': 0.9, 'warmup_frac': 0.02, 'trust_coef': 0.02,
         'grokfast_alpha': 0.6, 'phase1_thresh': 0.01, 'phase2_thresh': 0.002,
         'fast_phase0_bypass': False, 'weight_decay': 1e-4,
     },
-    2: {  # warmup 0.02 -> 0.05（与 base DALS 一致）
+    2: {
         'name': 'c2_warmup_0.05',
         'description': 'warmup 0.02→0.05',
         'momentum': 0.85, 'warmup_frac': 0.05, 'trust_coef': 0.02,
         'grokfast_alpha': 0.6, 'phase1_thresh': 0.01, 'phase2_thresh': 0.002,
         'fast_phase0_bypass': False, 'weight_decay': 1e-4,
     },
-    3: {  # momentum + warmup 同时调整
+    3: {
         'name': 'c3_mom0.9_warm0.05',
         'description': 'momentum 0.85→0.9 + warmup 0.02→0.05',
         'momentum': 0.9, 'warmup_frac': 0.05, 'trust_coef': 0.02,
         'grokfast_alpha': 0.6, 'phase1_thresh': 0.01, 'phase2_thresh': 0.002,
         'fast_phase0_bypass': False, 'weight_decay': 1e-4,
     },
-    4: {  # momentum + warmup + 放大 phase 阈值（让 phase 检测更保守）
+    4: {
         'name': 'c4_phase_thresh_loose',
         'description': 'momentum 0.9 + warmup 0.05 + phase 阈值×3（更保守）',
         'momentum': 0.9, 'warmup_frac': 0.05, 'trust_coef': 0.02,
         'grokfast_alpha': 0.6, 'phase1_thresh': 0.03, 'phase2_thresh': 0.006,
         'fast_phase0_bypass': False, 'weight_decay': 1e-4,
     },
-    5: {  # 关闭 trust ratio（排除 trust_ratio 失稳因素）
+    5: {
         'name': 'c5_no_trust',
         'description': 'momentum 0.9 + warmup 0.05 + trust_ratio 关闭',
         'momentum': 0.9, 'warmup_frac': 0.05, 'trust_coef': 0.02,
         'grokfast_alpha': 0.6, 'phase1_thresh': 0.01, 'phase2_thresh': 0.002,
         'fast_phase0_bypass': False, 'weight_decay': 1e-4,
-        'variant': 'no_trust',  # 走预设表，关闭 use_trust
+        'variant': 'no_trust',
     },
-    6: {  # 进一步放大 momentum（往 SGD 经典 0.99 走）
+    6: {
         'name': 'c6_mom0.95',
         'description': 'momentum 0.85→0.95 + warmup 0.05',
         'momentum': 0.95, 'warmup_frac': 0.05, 'trust_coef': 0.02,
         'grokfast_alpha': 0.6, 'phase1_thresh': 0.01, 'phase2_thresh': 0.002,
         'fast_phase0_bypass': False, 'weight_decay': 1e-4,
     },
-    7: {  # 关闭 Grokfast 滤波（filter）排除 EMA 失稳因素
+    7: {
         'name': 'c7_no_filter',
         'description': 'momentum 0.9 + warmup 0.05 + 关闭 filter (Grokfast)',
         'momentum': 0.9, 'warmup_frac': 0.05, 'trust_coef': 0.02,
@@ -94,15 +81,15 @@ CANDIDATES = {
         'fast_phase0_bypass': False, 'weight_decay': 1e-4,
         'variant': 'no_filter',
     },
-    8: {  # 关闭 phase 检测（保留 cosine/trust/filter/depth）
+    8: {
         'name': 'c8_no_phase',
         'description': 'momentum 0.9 + warmup 0.05 + 关闭 phase 检测',
         'momentum': 0.9, 'warmup_frac': 0.05, 'trust_coef': 0.02,
         'grokfast_alpha': 0.6, 'phase1_thresh': 0.01, 'phase2_thresh': 0.002,
         'fast_phase0_bypass': False, 'weight_decay': 1e-4,
-        'variant': 'phase_only',  # 保留 filter/cosine/depth，关闭 phase
+        'variant': 'phase_only',
     },
-    9: {  # 提升 lr（fair_tuning 提示 DALS 在 4~6× 才起飞）
+    9: {
         'name': 'c9_lr4x',
         'description': 'momentum 0.9 + warmup 0.05 + lr×4 (=2e-3)',
         'momentum': 0.9, 'warmup_frac': 0.05, 'trust_coef': 0.02,
@@ -110,7 +97,7 @@ CANDIDATES = {
         'fast_phase0_bypass': False, 'weight_decay': 1e-4,
         'lr_scale': 4,
     },
-    10: {  # 提升 lr + 放大 momentum
+    10: {
         'name': 'c10_lr4x_mom0.9',
         'description': 'momentum 0.9 + warmup 0.05 + lr×4 + 关闭 phase',
         'momentum': 0.9, 'warmup_frac': 0.05, 'trust_coef': 0.02,
@@ -119,7 +106,7 @@ CANDIDATES = {
         'lr_scale': 4,
         'variant': 'phase_only',
     },
-    11: {  # lr×4 + 关闭 fast_phase0_bypass + momentum 0.9
+    11: {
         'name': 'c11_lr4x_phase0_bypass_off',
         'description': 'lr×4 + momentum 0.9 + warmup 0.05 + phase0 bypass OFF',
         'momentum': 0.9, 'warmup_frac': 0.05, 'trust_coef': 0.02,
@@ -127,7 +114,7 @@ CANDIDATES = {
         'fast_phase0_bypass': False, 'weight_decay': 1e-4,
         'lr_scale': 4,
     },
-    12: {  # lr×2 + 各种稳健化
+    12: {
         'name': 'c12_lr2x',
         'description': 'lr×2 + momentum 0.9 + warmup 0.05',
         'momentum': 0.9, 'warmup_frac': 0.05, 'trust_coef': 0.02,
@@ -139,7 +126,6 @@ CANDIDATES = {
 
 
 def run_one_with_cfg(ds, strategy, seed, device, cfg_overrides):
-    """对单个 (dataset, strategy, seed) 用自定义 DALS-Fast 超参跑一次。"""
     cfg = next(c for c in CONFIGS if c['ds'] == ds)
     data.set_seed(seed)
     (tr, va, te), nl = build_loaders(cfg, seed)
@@ -150,7 +136,6 @@ def run_one_with_cfg(ds, strategy, seed, device, cfg_overrides):
     if 'lr_scale' in cfg_overrides:
         dlr = dlr * cfg_overrides['lr_scale']
 
-    # 用 DALS_Fast 自定义超参（绕过 build_opt 的硬编码）
     if strategy == 'DALS_Fast':
         o = opt.DALSFast(model, lr=dlr,
                          momentum=cfg_overrides['momentum'],
@@ -182,11 +167,9 @@ def run_one_with_cfg(ds, strategy, seed, device, cfg_overrides):
 
 
 def judge_pass(res, majority_baseline=68.38):
-    """判定这次跑是否成功（数值非死值）。"""
     acc = res['test_acc_valsel']
     bv_ep = res['best_val_epoch']
     f1 = res['test_f1_valsel']
-    # 判定准则：acc 比多数类高至少 2 点 OR acc >= 70，且 best_val_epoch > 1
     above_majority = acc > majority_baseline + 2.0
     healthy_early = bv_ep > 1 and acc >= 70
     return {
@@ -216,7 +199,6 @@ def main():
     step_id = f"tryfix|{args.ds}|DALS_Fast|r{args.round}_{cfg_ov['name']}|seed{args.seed}"
     if logger.is_done(step_id):
         print(f'  [skip] {step_id}  (已完成)')
-        # 读出已有结果
         rec = json.load(open(os.path.join(AUDIT, 'results', f'{step_id}.json'),
                              encoding='utf-8'))
         print(f"      acc={rec['output']['test_acc_valsel']:.4f}  "

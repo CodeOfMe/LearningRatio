@@ -1,22 +1,3 @@
-"""阶段二 / 意见 2：等预算公平调参（fairness evidence）。
-
-回应 Reviewer #4 意见 2「对比公平性」：所有 18 个策略在**相同的学习率调参预算**下比较。
-
-协议：
-  - 每个策略在同一 lr 网格 {0.5, 1.0, 2.0}（相对默认 lr 的缩放）上调参；
-  - 每个 (策略, scale) 跑 5 个种子，报告 mean±std；
-  - 每个策略选「5-seed 平均最高」的 scale 作为其公平最优配置；
-  - 报告默认 scale=1.0 与公平最优的差异，证明对比不是用次优默认值对付 DALS。
-
-关键修复（公平性）：
-  - 原 build_opt 中 DALS 家族在 from-scratch 的 dlr=0.1 是硬编码、不可调，
-    且 DALS_Acc 的 acc_lr=0.03 硬编码；本脚本显式 scale 这些 lr，使 DALS 家族
-    与 baseline 一样接受同等调参预算。
-
-用法：
-  python stage2_statistics/fair_tuning.py --device cuda --datasets synthetic
-  python stage2_statistics/fair_tuning.py --device cuda --datasets synthetic mrpc
-"""
 import os
 import sys
 import json
@@ -49,7 +30,6 @@ DALS_FAMILY = {'DALS', 'DALS_Fast', 'DALS_Acc'}
 
 
 def build_opt_fair(name, model, lr_sgd, lr_adam, T, scale, ep=None):
-    """公平调参版 build_opt：scale 作用于所有策略的主 lr（含 DALS 家族的硬编码 dlr）。"""
     if name in DALS_FAMILY:
         dlr = (0.1 if lr_sgd > 5e-4 else lr_sgd) * scale
         if name == 'DALS':
@@ -116,7 +96,6 @@ def main():
     summary = runner.run_tasks(tasks, run_task)
     print(f'运行完成：成功 {summary["success"]}，失败 {summary["failed"]}，跳过 {summary["skipped"]}')
 
-    # 聚合 + 生成公平证据报告
     results_dir = logger.results_dir
     agg = {}
     for t in tasks:
@@ -158,7 +137,6 @@ def main():
     with open(os.path.join(AUDIT, 'results', 'fair_tuning.json'), 'w', encoding='utf-8') as f:
         json.dump(out, f, ensure_ascii=False, indent=2)
 
-    # markdown 报告
     md = ['# 意见 2：等预算公平调参证据 + 稳定性分析', '',
           f'- 协议：所有 18 策略在同一 lr 网格 scale={args.scales} 上调参，'
           f'每 (策略,scale) 跑 {len(args.seeds)} seed。',
@@ -171,7 +149,6 @@ def main():
         md.append(f"| {r['dataset']} | {r['strategy']} | {r['worst_acc']} "
                   f"(scale {r['worst_scale']}) | {r['typical_acc']} | {r['best_acc']} "
                   f"(scale {r['best_scale']}) | {r['span']} |")
-    # 稳定性排序
     md += ['', '## 稳定性排序（span 从小到大）', '',
            '| 排名 | 数据集 | 策略 | span |', '|---|---|---|---:|']
     for i, r in enumerate(sorted(rows, key=lambda x: x['span']), 1):

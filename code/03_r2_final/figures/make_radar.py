@@ -1,13 +1,3 @@
-"""综合对比雷达图：敏捷性 × 精度 × 可调优性（8 方法 × 4 维度）。
-
-4 个维度（归一化到 0~1，1=最好）：
-  1. Synthetic agility （达到 95% epoch，越小越好）
-  2. CIFAR-10 accuracy   （最终精度，越大越好）
-  3. MRPC accuracy       （公平调参最优精度，越大越好）
-  4. Tunability gain     （调参增益，越大越好）
-
-方法：DALS-Fast, DALS-Acc, DALS, RAdam, Fixed_SGD, Cosine_SGD, SAM, SGDR
-"""
 import os
 import json
 import numpy as np
@@ -19,12 +9,10 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIG = os.path.join(BASE, 'figures')
 REPO = os.path.dirname(BASE)
 
-# 读精度数据
 fin = {}
 for l in open(os.path.join(REPO, 'final data.jsonl')):
     r = json.loads(l)
     fin[(r['strategy'], r['dataset'])] = r['acc_mean']
-# 读 MRPC 公平调参数据
 ft = {}
 for r in json.load(open(os.path.join(BASE, 'results', 'fair_tuning_merged.json'))):
     if r['dataset'] == 'mrpc':
@@ -33,14 +21,10 @@ for r in json.load(open(os.path.join(BASE, 'results', 'fair_tuning_merged.json')
 METHODS = ['DALS_Fast', 'DALS_Acc', 'DALS', 'RAdam', 'Fixed_SGD', 'Cosine_SGD', 'SAM', 'SGDR']
 DIMS = ['Synthetic\nagility', 'CIFAR-10\naccuracy', 'MRPC\naccuracy', 'Tunability\ngain']
 
-# synthetic 敏捷性（达 95% epoch）
 syn_agility = {'DALS_Fast': 1.0, 'DALS_Acc': 1.8, 'DALS': 2.0, 'RAdam': 4.6,
                'Fixed_SGD': 1.0, 'Cosine_SGD': 1.0, 'SAM': 1.0, 'SGDR': 1.0}
-# cifar10 精度
 cif_acc = {m: fin.get((m, 'cifar10')) for m in METHODS}
-# MRPC 调优后精度
 mrpc_acc = {m: ft[m]['best_acc'] for m in METHODS}
-# 调参增益 = best - typical
 tune_gain = {m: (ft[m]['best_acc'] - (ft[m]['typical_acc'] or 0)) for m in METHODS}
 
 def norm_smaller(v, d):
@@ -62,7 +46,6 @@ for m in METHODS:
 colors = {'DALS_Fast': '#ff7f0e', 'DALS_Acc': '#2ca02c', 'DALS': '#d62728',
           'RAdam': '#1f77b4', 'Fixed_SGD': '#8c564b', 'Cosine_SGD': '#e377c2',
           'SAM': '#7f7f7f', 'SGDR': '#bcbd22'}
-# DALS 家族用实线粗线，baseline 用细虚线
 DALS_FAMILY = {'DALS_Fast', 'DALS_Acc', 'DALS'}
 
 N = len(DIMS)

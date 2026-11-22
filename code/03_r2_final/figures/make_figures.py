@@ -1,9 +1,3 @@
-"""生成返修材料可视化图表（figures/），基于 5-seed 最终数据。
-
-图 1：MRPC 等预算公平调参最优对比（bar，DALS 家族高亮，含大 lr 网格）
-图 2：可调优性 span（worst→best 范围），三类画像标注
-图 3：敏捷性（from-scratch 达阈值 epoch，5-seed mean±std）
-"""
 import os
 import json
 import matplotlib
@@ -67,7 +61,6 @@ def fig2_tunability():
 
 def fig3_agility():
     rows = json.load(open(os.path.join(RES, 'agility.json')))
-    # 全部 18 个策略（与正文 Table 2 一致）
     METHODS = ['Fixed_SGD', 'Cosine_SGD', 'SGDR', 'Adam', 'AdamW', 'AdaBound', 'LARS',
                'Discriminative', 'RAdam', 'Lion', 'Lookahead', 'SAM', 'Grokfast',
                'STLR_Disc', 'SAM_Disc', 'DALS', 'DALS_Fast', 'DALS_Acc']

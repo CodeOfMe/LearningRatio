@@ -1,14 +1,3 @@
-"""意见4：DALS 三变体在 ViT-Small 上的验证。
-
-在 ViT-Small（ImageNet 预训练，patch16/224）上微调 CIFAR-100，跑 DALS / DALS-Fast / DALS-Acc
-三个变体，各 5 个种子，验证 DALS 能否扩展到带残差连接的架构（回应 Reviewer #4）。
-
-关键点：
-  - 本地加载预训练权重（offline，hf-mirror 下载的 WinKawaks/vit-small-patch16-224）
-  - depth 组件映射到 ViT 的 12 个 encoder block（而非顶层 children 的 2 个模块）
-  - 图片 resize 到 224 + ImageNet 归一化
-  - 断点续跑（每个 (variant, seed) 一个 task）
-"""
 import os
 import sys
 import json
@@ -37,7 +26,7 @@ VARIANTS = ['DALS', 'DALS_Fast', 'DALS_Acc']
 SEEDS = [42, 1337, 2024, 5555, 9999]
 EPOCHS = 30
 BATCH = 64
-LR_SGD = 5e-4          # 微调 regime（对齐论文 GLUE 微调）
+LR_SGD = 5e-4
 MEAN = (0.485, 0.456, 0.406)
 STD = (0.229, 0.224, 0.225)
 
@@ -50,8 +39,7 @@ def build_vit():
 
 
 def build_vit_param_groups(model, lr):
-    """把 ViT 的 12 个 encoder block + embeddings + 分类头 映射成 depth 层。"""
-    blocks = list(model.vit.encoder.layer)          # 12 个 ViTLayer
+    blocks = list(model.vit.encoder.layer)
     head_mods = [model.vit.layernorm]
     if hasattr(model.vit, 'pooler') and model.vit.pooler is not None:
         head_mods.append(model.vit.pooler)
@@ -136,7 +124,6 @@ def main():
     summary = runner.run_tasks(tasks, run_task)
     print(f'完成：成功 {summary["success"]}，失败 {summary["failed"]}，跳过 {summary["skipped"]}', flush=True)
 
-    # 汇总
     rows = {}
     for t in tasks:
         f = os.path.join(OUT, 'results', f"{t['task_id']}.json")

@@ -1,15 +1,3 @@
-"""阶段一 / 步骤 2：死值项单项单跑（隔离变量定位根因）。
-
-严格参照 benchmark 代码（core/run_final.py 的 build_opt / build_model / build_loaders，
-CONFIGS 与 run_final.py 完全一致）。对 dead_value_manifest.json 里每一项，按
-(dataset, strategy, seed) 逐条单独运行，并记录 per-epoch 训练轨迹，用于定位
-坍缩发生在哪个阶段（早期/晚期），以及判别式衰减分组是否导致底层 lr≈0。
-
-支持断点恢复：已完成 (dataset, strategy, seed) 会被跳过。
-
-用法：
-  python stage1_diagnose/rerun_single.py --device cuda --manifest ../results/dead_value_manifest.json
-"""
 import os
 import sys
 import json
@@ -20,7 +8,6 @@ CORE = os.path.join(AUDIT, 'core')
 sys.path.insert(0, CORE)
 sys.path.insert(0, os.path.join(AUDIT, 'lib'))
 
-# 关键：将模型/数据路径指向 revision_benchmark 的真实位置（严格沿用 benchmark 数据）
 ROOT = os.path.abspath(os.path.join(AUDIT, '..', '..'))
 BENCH = ROOT
 os.environ['MODEL_DIR'] = os.path.join(BENCH, 'models')
@@ -41,7 +28,6 @@ SEEDS = [42, 1337, 2024, 5555, 9999]
 
 
 def run_one(ds, strategy, seed, device, record_trace=True):
-    """对单个 (dataset, strategy, seed) 跑一次，返回诊断结果。"""
     cfg = next(c for c in CONFIGS if c['ds'] == ds)
     data.set_seed(seed)
     (tr, va, te), nl = build_loaders(cfg, seed)
@@ -69,8 +55,6 @@ def run_one(ds, strategy, seed, device, record_trace=True):
 
 def train_with_trace(model, optimizer, tr, va, te, device, n_labels=2, epochs=5,
                      sched=None, dals_phase_update=None):
-    """参照 train.py/train_one 逻辑，但额外记录 per-epoch loss 与 val acc，
-    用于定位坍缩阶段。"""
     import torch.nn as nn
     model = model.to(device)
     best_val = -1.0
@@ -134,8 +118,6 @@ def main():
     runner = ResumableRunner(logger)
 
     manifest = json.load(open(args.manifest, encoding='utf-8'))
-    # 仅处理 dead_value 与 single_seed_collapse（severe_degradation 属判别式家族固有退化，
-    # 由阶段三/统计另行处理，不在此重跑定位）
     items = [m for m in manifest if m['type'] in ('dead_value', 'single_seed_collapse')]
 
     tasks = []

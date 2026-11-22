@@ -1,13 +1,3 @@
-"""R3 消融实验——CIFAR-100 组件交互效应量化。
-
-完全沿用 R2 stage3_ablation/run_interaction.py 的规格（5 组件 + LOO 16 组合 + 5 种子），
-仅新增 cifar100 数据分支，并把路径指向 R3 目录。组件开关语义、位掩码、交互公式、日志框架
-一律不改。
-
-用法：
-  python run_interaction_cifar100.py --device cuda --datasets cifar100
-  python run_interaction_cifar100.py --device cuda --datasets cifar100 --seeds 42 1337 2024 5555 9999
-"""
 import os
 import sys
 import json
@@ -22,7 +12,6 @@ OUT = os.path.join(HERE, 'outputs', 'ablation_results')
 sys.path.insert(0, CORE)
 sys.path.insert(0, LIB)
 
-# 数据/模型/缓存路径指向 R3 目录（保证可复现，不依赖外部缓存）
 os.environ['DATA_DIR'] = os.path.join(ROOT, 'datasets')
 os.environ['HF_DATASETS_CACHE'] = os.path.join(os.environ['DATA_DIR'], 'huggingface')
 os.environ['HF_HUB_OFFLINE'] = '1'
@@ -45,7 +34,6 @@ def mask_to_flags(mask):
 
 
 def build_dals(model, lr, total_steps, flags):
-    """严格复用 opt.DALS，仅覆盖 use_* 开关。"""
     o = opt.DALS(model, lr=lr, momentum=0.9, weight_decay=1e-4,
                  T_max=total_steps, variant='full')
     o.use_cosine = flags['cosine']
@@ -57,7 +45,6 @@ def build_dals(model, lr, total_steps, flags):
 
 
 def generate_combos(mode):
-    """mode='loo': full + 5 单移除 + 10 成对移除 = 16 组合。"""
     full_mask = (1 << len(COMPONENTS)) - 1
     combos = []
     if mode == 'full':
@@ -90,7 +77,7 @@ def run_one_combo(ds, mask, seed, device):
     else:
         raise ValueError(ds)
     total_steps = len(tr) * ep
-    lr = 0.1  # from-scratch 任务统一 0.1（对齐 run_final.py 的 dlr）
+    lr = 0.1
     flags = mask_to_flags(mask)
     o = build_dals(model, lr, total_steps, flags)
     pcb = o.update_phase
@@ -159,7 +146,6 @@ def main():
     summary = runner.run_tasks(tasks, run_task)
     print(f'消融运行完成：成功 {summary["success"]}，失败 {summary["failed"]}，跳过 {summary["skipped"]}', flush=True)
 
-    # 从日志结果聚合 per-seed acc
     results_dir = logger.results_dir
     combo_seeds = {}
     for t in tasks:
